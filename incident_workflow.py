@@ -129,6 +129,18 @@ class CriticalImpactOverride:
     reason: str
 
 
+@dataclass(frozen=True)
+class EmployeeITRequest:
+    """An explicit IT request and its authorized context from a verified session."""
+
+    request_reference: str
+    employee_id: str
+    steps_attempted: tuple[str, ...]
+    dashboard_restored_via_workaround: bool
+    vpn_open: bool
+    submit_to_authorized_queue: Callable[[Mapping[str, object]], bool]
+
+
 def dispatch_vpn_support(
     *,
     suspected_outage_team: str | None,
@@ -136,8 +148,9 @@ def dispatch_vpn_support(
     continue_individual_support: Callable[[], dict[str, str]],
     record_event: Callable[[str], None],
     critical_impact_override: CriticalImpactOverride | None = None,
+    employee_it_request: EmployeeITRequest | None = None,
 ) -> dict[str, str]:
-    """Dispatch a verified VPN request using the upstream BR-01 and BR-02 decisions."""
+    """Apply outage rules, then the employee’s explicit choice to request IT."""
     if critical_impact_override is not None:
         team = critical_impact_override.team
         reason = critical_impact_override.reason
@@ -147,8 +160,52 @@ def dispatch_vpn_support(
             "Suspected outage: three distinct verified employees reported matching VPN "
             "failures at the same site within five minutes."
         )
+    elif employee_it_request is not None:
+        return _submit_employee_it_request(employee_it_request, record_event)
     else:
         return continue_individual_support()
 
     record_event(reason)
     return route_outage(team)
+
+
+
+def _submit_employee_it_request(
+    request: EmployeeITRequest, record_event: Callable[[str], None]
+) -> dict[str, str]:
+    payload = {
+        "request_reference": request.request_reference,
+        "employee_id": request.employee_id,
+        "issue": "VPN won't connect" if request.vpn_open else "VPN support follow-up",
+        "steps_attempted": request.steps_attempted,
+        "dashboard_restored_via_workaround": request.dashboard_restored_via_workaround,
+        "vpn_open": request.vpn_open,
+        "reason": "Employee explicitly requested IT help",
+    }
+    record_event("employee_requested_it_help")
+    if request.dashboard_restored_via_workaround:
+        record_event("dashboard_access_restored_via_workaround")
+    if request.vpn_open:
+        record_event("vpn_issue_still_open")
+
+    try:
+        submitted = request.submit_to_authorized_queue(payload)
+    except TimeoutError:
+        submitted = False
+
+    if submitted is not True:
+        record_event("it_handoff_submission_unconfirmed")
+        return {
+            "status": "submission_unconfirmed",
+            "message": "I couldn't confirm that your VPN issue was submitted to IT support.",
+        }
+
+    record_event("it_handoff_submitted")
+    message = "I’ve submitted your VPN issue to IT support and included what you’ve already tried."
+    if request.dashboard_restored_via_workaround and request.vpn_open:
+        message += (
+            " Your dashboard access is working through the workaround, and your VPN "
+            "issue is still open."
+        )
+    message += " I don’t yet have confirmation that IT support has acknowledged the request."
+    return {"status": "submitted_awaiting_acknowledgement", "message": message}
