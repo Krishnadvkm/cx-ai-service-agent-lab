@@ -17,12 +17,17 @@ def create_or_recover_incident(
     notify_employee,
     fallback: HumanFallback | None = None,
     max_lookup_attempts: int = 1,
+    incident_fields: Mapping[str, object] | None = None,
+    format_confirmation: Callable[[str], str] | None = None,
 ) -> str | None:
     """Confirm the ticket or route the authorized report to configured IT support."""
     if max_lookup_attempts < 1:
         raise ValueError("At least one lookup attempt is required.")
     try:
-        ticket_number = servicenow.create_incident(request_id)
+        if incident_fields is None:
+            ticket_number = servicenow.create_incident(request_id)
+        else:
+            ticket_number = servicenow.create_incident(request_id, incident_fields)
     except TimeoutError:
         record_event("create_timed_out")
         for _ in range(max_lookup_attempts):
@@ -44,9 +49,17 @@ def create_or_recover_incident(
             return None
         record_event("incident_confirmed_by_lookup")
     else:
+        if not ticket_number:
+            record_event("incident_creation_unconfirmed")
+            return None
         record_event("incident_confirmed_by_create")
 
-    notify_employee(f"Your incident number is {ticket_number}.")
+    message = (
+        f"Your incident number is {ticket_number}."
+        if format_confirmation is None
+        else format_confirmation(ticket_number)
+    )
+    notify_employee(message)
     record_event("ticket_number_shared")
     return ticket_number
 
