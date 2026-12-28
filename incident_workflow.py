@@ -149,8 +149,10 @@ def dispatch_vpn_support(
     record_event: Callable[[str], None],
     critical_impact_override: CriticalImpactOverride | None = None,
     employee_it_request: EmployeeITRequest | None = None,
+    vpn_connectivity_confirmed: bool = False,
+    dashboard_access_confirmed: bool = False,
 ) -> dict[str, str]:
-    """Apply outage rules, then the employee’s explicit choice to request IT."""
+    """Apply escalation rules before ending a verified, restored VPN session."""
     if critical_impact_override is not None:
         team = critical_impact_override.team
         reason = critical_impact_override.reason
@@ -162,6 +164,17 @@ def dispatch_vpn_support(
         )
     elif employee_it_request is not None:
         return _submit_employee_it_request(employee_it_request, record_event)
+    elif vpn_connectivity_confirmed and dashboard_access_confirmed:
+        record_event("vpn_connectivity_confirmed_by_employee")
+        record_event("dashboard_access_confirmed_by_employee")
+        record_event("troubleshooting_ended_both_outcomes_confirmed")
+        return {
+            "status": "resolved",
+            "message": (
+                "Thanks for confirming that the VPN is connected and you can access "
+                "the dashboard. I’ll end this troubleshooting session."
+            ),
+        }
     else:
         return continue_individual_support()
 
