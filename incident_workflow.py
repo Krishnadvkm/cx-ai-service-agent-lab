@@ -141,6 +141,19 @@ class EmployeeITRequest:
     submit_to_authorized_queue: Callable[[Mapping[str, object]], bool]
 
 
+@dataclass(frozen=True)
+class MeetingSupportContext:
+    """Verified VPN session context and its authorized individual support route."""
+
+    request_reference: str
+    employee_id: str
+    steps_attempted: tuple[str, ...]
+    meeting_minutes_remaining: float | None
+    dashboard_blocked: bool
+    approved_workaround_available: bool
+    submit_to_authorized_queue: Callable[[Mapping[str, object]], bool]
+
+
 def dispatch_vpn_support(
     *,
     suspected_outage_team: str | None,
@@ -151,6 +164,7 @@ def dispatch_vpn_support(
     employee_it_request: EmployeeITRequest | None = None,
     vpn_connectivity_confirmed: bool = False,
     dashboard_access_confirmed: bool = False,
+    meeting_support: MeetingSupportContext | None = None,
 ) -> dict[str, str]:
     """Apply escalation rules before ending a verified, restored VPN session."""
     if critical_impact_override is not None:
@@ -175,6 +189,14 @@ def dispatch_vpn_support(
                 "the dashboard. I’ll end this troubleshooting session."
             ),
         }
+    elif (
+        meeting_support is not None
+        and meeting_support.meeting_minutes_remaining is not None
+        and 0 <= meeting_support.meeting_minutes_remaining <= 10
+        and meeting_support.dashboard_blocked
+        and not meeting_support.approved_workaround_available
+    ):
+        return _submit_urgent_meeting_handoff(meeting_support, record_event)
     else:
         return continue_individual_support()
 
@@ -201,8 +223,53 @@ def _submit_employee_it_request(
     if request.vpn_open:
         record_event("vpn_issue_still_open")
 
+    message = "I’ve submitted your VPN issue to IT support and included what you’ve already tried."
+    if request.dashboard_restored_via_workaround and request.vpn_open:
+        message += (
+            " Your dashboard access is working through the workaround, and your VPN "
+            "issue is still open."
+        )
+    return _submit_individual_it_handoff(
+        payload, request.submit_to_authorized_queue, record_event, message
+    )
+
+
+def _submit_urgent_meeting_handoff(
+    context: MeetingSupportContext, record_event: Callable[[str], None]
+) -> dict[str, str]:
+    reason = (
+        "Customer meeting is within 10 minutes, dashboard access is blocked, "
+        "and no approved workaround is available. Skipped the next troubleshooting "
+        "step to initiate individual IT handoff."
+    )
+    record_event(f"meeting_minutes_remaining={context.meeting_minutes_remaining}")
+    record_event("dashboard_access=blocked")
+    record_event("approved_workaround_available=false")
+    record_event(reason)
+    return _submit_individual_it_handoff(
+        {
+            "request_reference": context.request_reference,
+            "employee_id": context.employee_id,
+            "issue": "VPN issue open and dashboard access blocked",
+            "steps_attempted": context.steps_attempted,
+            "meeting_minutes_remaining": context.meeting_minutes_remaining,
+            "approved_workaround_available": False,
+            "reason": reason,
+        },
+        context.submit_to_authorized_queue,
+        record_event,
+        "I’ve submitted your VPN issue to IT support and included your meeting deadline.",
+    )
+
+
+def _submit_individual_it_handoff(
+    payload: Mapping[str, object],
+    submit_to_authorized_queue: Callable[[Mapping[str, object]], bool],
+    record_event: Callable[[str], None],
+    confirmed_message: str,
+) -> dict[str, str]:
     try:
-        submitted = request.submit_to_authorized_queue(payload)
+        submitted = submit_to_authorized_queue(payload)
     except TimeoutError:
         submitted = False
 
@@ -214,11 +281,5 @@ def _submit_employee_it_request(
         }
 
     record_event("it_handoff_submitted")
-    message = "I’ve submitted your VPN issue to IT support and included what you’ve already tried."
-    if request.dashboard_restored_via_workaround and request.vpn_open:
-        message += (
-            " Your dashboard access is working through the workaround, and your VPN "
-            "issue is still open."
-        )
-    message += " I don’t yet have confirmation that IT support has acknowledged the request."
-    return {"status": "submitted_awaiting_acknowledgement", "message": message}
+    confirmed_message += " I don’t yet have confirmation that IT support has acknowledged the request."
+    return {"status": "submitted_awaiting_acknowledgement", "message": confirmed_message}
