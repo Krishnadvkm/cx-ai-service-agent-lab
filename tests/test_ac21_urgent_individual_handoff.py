@@ -1,4 +1,4 @@
-"""AC-21 checks the individual handoff at nine minutes without a workaround."""
+"""AC-21 and AC-22 check urgent individual handoff and its inclusive deadline."""
 
 import unittest
 from unittest.mock import Mock, call
@@ -7,14 +7,20 @@ from incident_workflow import MeetingSupportContext, dispatch_vpn_support
 
 
 class TestAC21UrgentIndividualHandoff(unittest.TestCase):
-    def test_blocked_dashboard_at_nine_minutes_skips_reconnect_and_hands_off(self):
+    def test_ac21_nine_minutes_skips_reconnect_and_hands_off(self):
+        self.assert_urgent_handoff(9, "REQ-AC21-001", "LAB-EMPLOYEE-021")
+
+    def test_ac22_exactly_ten_minutes_skips_reconnect_and_hands_off(self):
+        self.assert_urgent_handoff(10, "REQ-AC22-001", "LAB-EMPLOYEE-022")
+
+    def assert_urgent_handoff(self, minutes, request_reference, employee_id):
         actions = Mock()
         actions.submit_to_authorized_queue.return_value = True
         context = MeetingSupportContext(
-            request_reference="REQ-AC21-001",
-            employee_id="LAB-EMPLOYEE-021",
+            request_reference=request_reference,
+            employee_id=employee_id,
             steps_attempted=("Restarted the VPN client",),
-            meeting_minutes_remaining=9,
+            meeting_minutes_remaining=minutes,
             dashboard_blocked=True,
             approved_workaround_available=False,
             submit_to_authorized_queue=actions.submit_to_authorized_queue,
@@ -40,17 +46,17 @@ class TestAC21UrgentIndividualHandoff(unittest.TestCase):
         self.assertEqual(
             actions.mock_calls,
             [
-                call.record_event("meeting_minutes_remaining=9"),
+                call.record_event(f"meeting_minutes_remaining={minutes}"),
                 call.record_event("dashboard_access=blocked"),
                 call.record_event("approved_workaround_available=false"),
                 call.record_event(expected_reason),
                 call.submit_to_authorized_queue(
                     {
-                        "request_reference": "REQ-AC21-001",
-                        "employee_id": "LAB-EMPLOYEE-021",
+                        "request_reference": request_reference,
+                        "employee_id": employee_id,
                         "issue": "VPN issue open and dashboard access blocked",
                         "steps_attempted": ("Restarted the VPN client",),
-                        "meeting_minutes_remaining": 9,
+                        "meeting_minutes_remaining": minutes,
                         "approved_workaround_available": False,
                         "reason": expected_reason,
                     }
