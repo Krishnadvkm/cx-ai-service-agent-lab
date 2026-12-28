@@ -1,4 +1,4 @@
-"""AC-21 and AC-22 check urgent individual handoff and its inclusive deadline."""
+"""AC-21, AC-22, and AC-26 check the inclusive urgent-handoff cutoff."""
 
 import unittest
 from unittest.mock import Mock, call
@@ -12,6 +12,32 @@ class TestAC21UrgentIndividualHandoff(unittest.TestCase):
 
     def test_ac22_exactly_ten_minutes_skips_reconnect_and_hands_off(self):
         self.assert_urgent_handoff(10, "REQ-AC22-001", "LAB-EMPLOYEE-022")
+
+    def test_ac26_eleven_minutes_offers_reconnect_without_handoff(self):
+        actions = Mock()
+        actions.continue_individual_support.return_value = {
+            "step": "Disconnect and reconnect the VPN"
+        }
+        context = MeetingSupportContext(
+            request_reference="REQ-AC26-001",
+            employee_id="LAB-EMPLOYEE-026",
+            steps_attempted=("Restarted the VPN client",),
+            meeting_minutes_remaining=11,
+            dashboard_blocked=True,
+            approved_workaround_available=False,
+            submit_to_authorized_queue=actions.submit_to_authorized_queue,
+        )
+
+        response = dispatch_vpn_support(
+            suspected_outage_team=None,
+            route_outage=actions.route_outage,
+            continue_individual_support=actions.continue_individual_support,
+            record_event=actions.record_event,
+            meeting_support=context,
+        )
+
+        self.assertEqual(response, {"step": "Disconnect and reconnect the VPN"})
+        self.assertEqual(actions.mock_calls, [call.continue_individual_support()])
 
     def assert_urgent_handoff(self, minutes, request_reference, employee_id):
         actions = Mock()
