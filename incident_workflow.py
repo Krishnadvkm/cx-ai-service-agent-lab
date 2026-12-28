@@ -185,6 +185,9 @@ def dispatch_vpn_support(
     workaround_choice: Literal["pause", "resume"] | None = None,
 ) -> dict[str, str]:
     """Apply escalation rules before ending a verified, restored VPN session."""
+    if meeting_support is not None and meeting_support.meeting_minutes_remaining is None:
+        record_event("meeting_minutes_remaining=unknown")
+
     if critical_impact_override is not None:
         team = critical_impact_override.team
         reason = critical_impact_override.reason
