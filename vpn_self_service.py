@@ -37,13 +37,17 @@ def run_vpn_self_service(
     verification_channel: str,
     record_event: Callable[[str], None],
     collect_ticket_request: Callable[[], VPNTicketRequest | None] | None = None,
+    meeting_minutes_remaining: int | None = None,
+    workaround_article: VPNArticle | None = None,
 ) -> dict[str, str]:
     """Run a VPN request with structured confirmations from the lab adapter."""
 
     def handle_verified_request():
         record_event("identity_verified")
         record_event("vpn_issue_reported_dashboard_blocked")
-        article = lookup_vpn_article()
+        if meeting_minutes_remaining is not None:
+            record_event(f"meeting_minutes_remaining={meeting_minutes_remaining}")
+        article = workaround_article if workaround_article is not None else lookup_vpn_article()
         if (
             article is None
             or not article.approved
@@ -56,12 +60,30 @@ def run_vpn_self_service(
         offer_step(f"{article.step} (Source: {article.article_id} · {article.title})")
         record_event(f"approved_step_offered_with_citation={article.article_id}")
         vpn_confirmed, dashboard_confirmed = collect_confirmation()
+        dashboard_restored_via_workaround = (
+            workaround_article is not None
+            and dashboard_confirmed is True
+            and vpn_confirmed is False
+        )
+        if dashboard_restored_via_workaround:
+            record_event("dashboard_access_restored_via_workaround")
+            record_event("vpn_issue_still_open")
         if vpn_confirmed is False and collect_ticket_request is not None:
             ticket_request = collect_ticket_request()
             if ticket_request is not None:
                 return _create_requested_ticket(
                     ticket_request, employee_id, article.step, dashboard_confirmed, record_event
                 )
+        if dashboard_restored_via_workaround:
+            return {
+                "status": "workaround_restored_vpn_open",
+                "dashboard_access": "restored_via_workaround",
+                "vpn_issue": "open",
+                "message": (
+                    "You can access the dashboard through the approved workaround for "
+                    "your meeting. Your VPN issue is still open, and we can follow up on it."
+                ),
+            }
         return dispatch_vpn_support(
             suspected_outage_team=None,
             route_outage=route_outage,
