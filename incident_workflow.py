@@ -165,6 +165,8 @@ class TroubleshootingContext:
     dashboard_blocked: bool
     eligible_next_step_available: bool
     submit_to_authorized_queue: Callable[[Mapping[str, object]], bool]
+    configured_attempt_limit: int | None = None
+    eligible_next_step: str | None = None
 
 
 def dispatch_vpn_support(
@@ -217,6 +219,13 @@ def dispatch_vpn_support(
         and not troubleshooting.eligible_next_step_available
     ):
         return _submit_exhausted_troubleshooting_handoff(troubleshooting, record_event)
+    elif (
+        troubleshooting is not None
+        and troubleshooting.vpn_open
+        and troubleshooting.configured_attempt_limit is not None
+        and len(troubleshooting.steps_attempted) >= troubleshooting.configured_attempt_limit
+    ):
+        return _submit_troubleshooting_limit_handoff(troubleshooting, record_event)
     else:
         return continue_individual_support()
 
@@ -303,6 +312,37 @@ def _submit_exhausted_troubleshooting_handoff(
             "We’ve tried the approved steps that apply to your VPN issue, and it’s "
             "still unresolved. I’ve submitted it to IT support and included what "
             "you’ve already tried."
+        ),
+    )
+
+
+def _submit_troubleshooting_limit_handoff(
+    context: TroubleshootingContext, record_event: Callable[[str], None]
+) -> dict[str, str]:
+    attempts_used = len(context.steps_attempted)
+    record_event("vpn_issue=open")
+    record_event(f"troubleshooting_attempts_used={attempts_used}")
+    record_event(f"troubleshooting_limit={context.configured_attempt_limit}")
+    record_event("eligible_next_step_available=true")
+    record_event("reason=troubleshooting_limit_reached")
+    return _submit_individual_it_handoff(
+        {
+            "request_reference": context.request_reference,
+            "employee_id": context.employee_id,
+            "issue": "VPN issue open",
+            "steps_attempted": context.steps_attempted,
+            "dashboard_blocked": context.dashboard_blocked,
+            "troubleshooting_attempts_used": attempts_used,
+            "troubleshooting_limit": context.configured_attempt_limit,
+            "next_step_skipped": context.eligible_next_step,
+            "reason": "troubleshooting_limit_reached",
+        },
+        context.submit_to_authorized_queue,
+        record_event,
+        (
+            "Your VPN issue is still unresolved, and we’ve reached the self-service "
+            "troubleshooting limit. I’ve submitted it to IT support and included "
+            "what you’ve already tried."
         ),
     )
 
