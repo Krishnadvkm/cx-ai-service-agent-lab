@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Callable, Collection
 
-from incident_workflow import dispatch_vpn_support, handle_support_request
+from incident_workflow import create_or_recover_incident, dispatch_vpn_support, handle_support_request
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,16 @@ class VPNArticle:
     step: str
     approved: bool
     authorized_employees: Collection[str]
+
+
+@dataclass(frozen=True)
+class VPNTicketRequest:
+    """A ticket requested by the verified employee, with a policy-selected route."""
+
+    request_reference: str
+    resolver_group: str
+    servicenow: object
+    notify_employee: Callable[[str], None]
 
 
 def run_vpn_self_service(
@@ -26,6 +36,7 @@ def run_vpn_self_service(
     route_outage: Callable[[str], dict[str, str]],
     verification_channel: str,
     record_event: Callable[[str], None],
+    collect_ticket_request: Callable[[], VPNTicketRequest | None] | None = None,
 ) -> dict[str, str]:
     """Run a VPN request with structured confirmations from the lab adapter."""
 
@@ -45,6 +56,12 @@ def run_vpn_self_service(
         offer_step(f"{article.step} (Source: {article.article_id} · {article.title})")
         record_event(f"approved_step_offered_with_citation={article.article_id}")
         vpn_confirmed, dashboard_confirmed = collect_confirmation()
+        if vpn_confirmed is False and collect_ticket_request is not None:
+            ticket_request = collect_ticket_request()
+            if ticket_request is not None:
+                return _create_requested_ticket(
+                    ticket_request, employee_id, article.step, dashboard_confirmed, record_event
+                )
         return dispatch_vpn_support(
             suspected_outage_team=None,
             route_outage=route_outage,
@@ -60,3 +77,40 @@ def run_vpn_self_service(
         verification_channel=verification_channel,
         record_event=record_event,
     )
+
+
+
+def _create_requested_ticket(
+    request: VPNTicketRequest,
+    employee_id: str,
+    attempted_step: str,
+    dashboard_confirmed: bool,
+    record_event: Callable[[str], None],
+) -> dict[str, str]:
+    summary = "VPN won’t connect."
+    result = "VPN still unresolved."
+    if dashboard_confirmed is False:
+        summary = "VPN won’t connect and dashboard access is blocked."
+        result += " Dashboard still inaccessible."
+
+    record_event("employee_requested_vpn_incident")
+    ticket = create_or_recover_incident(
+        request.servicenow,
+        request.request_reference,
+        record_event=record_event,
+        notify_employee=request.notify_employee,
+        incident_fields={
+            "requested_by": employee_id,
+            "issue_summary": summary,
+            "steps_attempted": (attempted_step,),
+            "result": result,
+            "resolver_group": request.resolver_group,
+        },
+        format_confirmation=lambda number: (
+            f"I created incident {number} for your VPN issue and routed it to "
+            f"{request.resolver_group}. I included the troubleshooting you’ve already tried."
+        ),
+    )
+    if ticket is None:
+        return {"status": "incident_creation_unconfirmed"}
+    return {"status": "incident_created", "incident_number": ticket}
