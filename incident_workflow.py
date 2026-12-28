@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Callable, Collection, Mapping
 
 
 @dataclass(frozen=True)
@@ -74,3 +74,20 @@ def _handoff_unconfirmed_incident(
             "I couldn't confirm that IT support received your VPN support request. "
             f"If you need urgent help, contact {fallback.urgent_support_channel}."
         )
+
+
+def get_incident_status(
+    incident_number: str,
+    *,
+    verified: bool,
+    incident_fields: Mapping[str, Collection[str]],
+    lookup_incident: Callable[[str], Mapping[str, str] | None],
+) -> dict[str, str]:
+    """Build the employee-visible response from trusted session permissions."""
+    allowed_fields = incident_fields.get(incident_number) if verified else None
+    if allowed_fields:
+        incident = lookup_incident(incident_number)
+        if incident is not None:
+            return {field: value for field, value in incident.items() if field in allowed_fields}
+
+    return {"message": "I can’t provide incident information for that request."}
