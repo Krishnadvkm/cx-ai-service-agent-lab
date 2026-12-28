@@ -23,6 +23,9 @@ class VPNTicketRequest:
     resolver_group: str
     servicenow: object
     notify_employee: Callable[[str], None]
+    # The adapter returns an open, matching record authorized for this requester
+    # and operation, or None after a definitive no-match result.
+    find_authorized_match: Callable[[str], str | None] | None = None
 
 
 def run_vpn_self_service(
@@ -71,7 +74,7 @@ def run_vpn_self_service(
         if vpn_confirmed is False and collect_ticket_request is not None:
             ticket_request = collect_ticket_request()
             if ticket_request is not None:
-                return _create_requested_ticket(
+                return _handle_requested_ticket(
                     ticket_request, employee_id, article.step, dashboard_confirmed, record_event
                 )
         if dashboard_restored_via_workaround:
@@ -102,7 +105,7 @@ def run_vpn_self_service(
 
 
 
-def _create_requested_ticket(
+def _handle_requested_ticket(
     request: VPNTicketRequest,
     employee_id: str,
     attempted_step: str,
@@ -116,6 +119,17 @@ def _create_requested_ticket(
         result += " Dashboard still inaccessible."
 
     record_event("employee_requested_vpn_incident")
+    if request.find_authorized_match is not None:
+        try:
+            existing_ticket = request.find_authorized_match(employee_id)
+        except (PermissionError, TimeoutError):
+            record_event("incident_match_lookup_unconfirmed")
+            return {"status": "incident_match_unconfirmed"}
+        if existing_ticket is not None:
+            return _update_matching_incident(
+                request, employee_id, existing_ticket, attempted_step, result, record_event
+            )
+
     ticket = create_or_recover_incident(
         request.servicenow,
         request.request_reference,
@@ -136,3 +150,37 @@ def _create_requested_ticket(
     if ticket is None:
         return {"status": "incident_creation_unconfirmed"}
     return {"status": "incident_created", "incident_number": ticket}
+
+
+
+def _update_matching_incident(
+    request: VPNTicketRequest,
+    employee_id: str,
+    ticket: str,
+    attempted_step: str,
+    result: str,
+    record_event: Callable[[str], None],
+) -> dict[str, str]:
+    record_event("existing_incident_match_confirmed")
+    try:
+        updated = request.servicenow.append_incident_troubleshooting(
+            ticket,
+            employee_id=employee_id,
+            request_reference=request.request_reference,
+            steps_attempted=(attempted_step,),
+            result=result,
+        )
+    except (PermissionError, TimeoutError):
+        updated = False
+
+    if updated is not True:
+        record_event("existing_incident_update_unconfirmed")
+        return {"status": "incident_update_unconfirmed"}
+
+    record_event("existing_incident_update_confirmed")
+    request.notify_employee(
+        f"I added your latest troubleshooting steps to your existing VPN incident, "
+        f"{ticket}. The incident is still open."
+    )
+    record_event("existing_incident_reference_shared")
+    return {"status": "incident_updated", "incident_number": ticket}
