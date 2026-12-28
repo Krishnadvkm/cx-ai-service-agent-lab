@@ -121,22 +121,34 @@ def handle_support_request(
     return response
 
 
+@dataclass(frozen=True)
+class CriticalImpactOverride:
+    """Routing decision and audit reason supplied by BR-02."""
+
+    team: str
+    reason: str
+
+
 def dispatch_vpn_support(
     *,
     suspected_outage_team: str | None,
     route_outage: Callable[[str], dict[str, str]],
     continue_individual_support: Callable[[], dict[str, str]],
     record_event: Callable[[str], None],
+    critical_impact_override: CriticalImpactOverride | None = None,
 ) -> dict[str, str]:
-    """Dispatch a verified VPN request using the upstream BR-01 policy result.
-
-    The policy supplies the destination team only when the reported outage qualifies.
-    """
-    if suspected_outage_team is None:
+    """Dispatch a verified VPN request using the upstream BR-01 and BR-02 decisions."""
+    if critical_impact_override is not None:
+        team = critical_impact_override.team
+        reason = critical_impact_override.reason
+    elif suspected_outage_team is not None:
+        team = suspected_outage_team
+        reason = (
+            "Suspected outage: three distinct verified employees reported matching VPN "
+            "failures at the same site within five minutes."
+        )
+    else:
         return continue_individual_support()
 
-    record_event(
-        "Suspected outage: three distinct verified employees reported matching VPN "
-        "failures at the same site within five minutes."
-    )
-    return route_outage(suspected_outage_team)
+    record_event(reason)
+    return route_outage(team)
