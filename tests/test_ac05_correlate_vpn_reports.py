@@ -19,6 +19,7 @@ class TestAC05CorrelateVPNReports(unittest.TestCase):
             first_reported_at + timedelta(minutes=3),
         )
         route_outage = Mock()
+        submit_suspected_outage = Mock()
         individual_support = Mock(side_effect=[
             {"status": "vpn_open", "dashboard_access": "restored_via_workaround"},
             {"status": "vpn_open", "dashboard_access": "blocked", "step": "Restart the VPN client"},
@@ -29,6 +30,8 @@ class TestAC05CorrelateVPNReports(unittest.TestCase):
         first_group, priya_response = handle_correlated_vpn_report(
             priya, (),
             suspected_outage_team="Network Operations On-Call",
+            suspected_outage_priority="P2",
+            submit_suspected_outage=submit_suspected_outage,
             route_outage=route_outage,
             continue_individual_support=individual_support,
             record_event=priya_trace,
@@ -36,6 +39,8 @@ class TestAC05CorrelateVPNReports(unittest.TestCase):
         second_group, daniel_response = handle_correlated_vpn_report(
             daniel, first_group,
             suspected_outage_team="Network Operations On-Call",
+            suspected_outage_priority="P2",
+            submit_suspected_outage=submit_suspected_outage,
             route_outage=route_outage,
             continue_individual_support=individual_support,
             record_event=daniel_trace,
@@ -65,6 +70,7 @@ class TestAC05CorrelateVPNReports(unittest.TestCase):
             ],
         )
         route_outage.assert_not_called()
+        submit_suspected_outage.assert_not_called()
 
 
 if __name__ == "__main__":

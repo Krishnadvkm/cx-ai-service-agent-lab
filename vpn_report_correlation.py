@@ -22,11 +22,22 @@ class VerifiedVPNReport:
     dashboard_restored_via_workaround: bool = False
 
 
+@dataclass(frozen=True)
+class SuspectedVPNOutage:
+    site: str
+    symptom: str
+    priority: str
+    on_call_team: str
+    report_references: tuple[str, ...]
+
+
 def handle_correlated_vpn_report(
     report: VerifiedVPNReport,
     prior_reports: Iterable[VerifiedVPNReport],
     *,
     suspected_outage_team: str,
+    suspected_outage_priority: str,
+    submit_suspected_outage: Callable[[SuspectedVPNOutage], dict[str, str]],
     route_outage: Callable[[str], dict[str, str]],
     continue_individual_support: Callable[[VerifiedVPNReport], dict[str, str]],
     record_event: Callable[[str], None],
@@ -59,10 +70,29 @@ def handle_correlated_vpn_report(
         record_event("vpn_issue_still_open")
 
     threshold_crossed = len(prior_employees) < OUTAGE_THRESHOLD <= distinct_count
+    def route_selected_team(team: str) -> dict[str, str]:
+        if critical_impact_override is not None:
+            return route_outage(team)
+        record_event(f"vpn_correlation_window_start_inclusive={window_start.isoformat()}")
+        record_event(f"vpn_correlation_window_end_inclusive={report.reported_at.isoformat()}")
+        record_event(f"br01_outage_threshold={OUTAGE_THRESHOLD}")
+        record_event("reason=suspected_outage_threshold_met")
+        record_event(f"suspected_outage_priority={suspected_outage_priority}")
+        record_event(f"suspected_outage_on_call_team={team}")
+        return submit_suspected_outage(
+            SuspectedVPNOutage(
+                site=report.site,
+                symptom=report.symptom,
+                priority=suspected_outage_priority,
+                on_call_team=team,
+                report_references=tuple(item.request_reference for item in matching_reports),
+            )
+        )
+
     response = dispatch_vpn_support(
         suspected_outage_team=suspected_outage_team if threshold_crossed else None,
         critical_impact_override=critical_impact_override,
-        route_outage=route_outage,
+        route_outage=route_selected_team,
         continue_individual_support=lambda: continue_individual_support(report),
         record_event=record_event,
     )
