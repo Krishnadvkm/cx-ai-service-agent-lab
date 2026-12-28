@@ -91,3 +91,31 @@ def get_incident_status(
             return {field: value for field, value in incident.items() if field in allowed_fields}
 
     return {"message": "I can’t provide incident information for that request."}
+
+
+def handle_support_request(
+    *,
+    verify_identity: Callable[[], bool | None],
+    handle_verified_request: Callable[[], dict[str, str]],
+    verification_channel: str,
+    record_event: Callable[[str], None],
+) -> dict[str, str]:
+    """Allow the protected workflow to run only after explicit verification."""
+    try:
+        verified = verify_identity()
+    except TimeoutError:
+        verified = None
+
+    if verified is True:
+        return handle_verified_request()
+
+    record_event("identity_verification_unsuccessful")
+    response = {
+        "message": (
+            "I couldn't verify your identity. Please use "
+            f"{verification_channel} to verify your identity before continuing "
+            "with your VPN or incident request."
+        )
+    }
+    record_event("human_verification_route_offered")
+    return response
