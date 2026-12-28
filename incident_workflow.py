@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Callable, Collection, Mapping
+from typing import Callable, Collection, Literal, Mapping
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,7 @@ class MeetingSupportContext:
     dashboard_blocked: bool
     approved_workaround_available: bool
     submit_to_authorized_queue: Callable[[Mapping[str, object]], bool]
+    dashboard_restored_via_workaround: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,7 @@ def dispatch_vpn_support(
     dashboard_access_confirmed: bool = False,
     meeting_support: MeetingSupportContext | None = None,
     troubleshooting: TroubleshootingContext | None = None,
+    workaround_choice: Literal["pause", "resume"] | None = None,
 ) -> dict[str, str]:
     """Apply escalation rules before ending a verified, restored VPN session."""
     if critical_impact_override is not None:
@@ -226,6 +228,33 @@ def dispatch_vpn_support(
         and len(troubleshooting.steps_attempted) >= troubleshooting.configured_attempt_limit
     ):
         return _submit_troubleshooting_limit_handoff(troubleshooting, record_event)
+    elif (
+        meeting_support is not None
+        and meeting_support.approved_workaround_available
+        and meeting_support.dashboard_restored_via_workaround
+        and not meeting_support.dashboard_blocked
+        and troubleshooting is not None
+        and troubleshooting.vpn_open
+    ):
+        record_event("dashboard_access_restored_via_workaround")
+        record_event("vpn_issue_still_open")
+        if workaround_choice == "resume":
+            record_event("employee_chose_to_resume_troubleshooting")
+            return continue_individual_support()
+        if workaround_choice == "pause":
+            record_event("employee_chose_to_pause_troubleshooting")
+            return {
+                "status": "troubleshooting_paused",
+                "message": "We’ll pause troubleshooting. Your VPN issue is still open.",
+            }
+        return {
+            "status": "awaiting_troubleshooting_choice",
+            "message": (
+                "You can access the dashboard through the workaround, and your VPN "
+                "issue is still open. Would you like to pause troubleshooting for "
+                "your meeting or continue now?"
+            ),
+        }
     else:
         return continue_individual_support()
 
