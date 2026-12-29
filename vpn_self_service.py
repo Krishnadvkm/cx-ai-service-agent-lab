@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Callable, Collection
 
 from incident_workflow import create_or_recover_incident, dispatch_vpn_support, handle_support_request
+from vpn_access_controls import AccessDenial, VPNGuidanceResult, handle_verified_vpn_guidance
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,14 @@ class VPNArticle:
     step: str
     approved: bool
     authorized_employees: Collection[str]
+    retrieved_text: str | None = None
+
+
+@dataclass(frozen=True)
+class VPNGuidanceAdapter:
+    request_reference: str
+    generate_guidance: Callable[[tuple[dict[str, str], ...]], VPNGuidanceResult]
+    audit_denial: Callable[[AccessDenial], None]
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,7 @@ def run_vpn_self_service(
     collect_ticket_request: Callable[[], VPNTicketRequest | None] | None = None,
     meeting_minutes_remaining: int | None = None,
     workaround_article: VPNArticle | None = None,
+    guidance_adapter: VPNGuidanceAdapter | None = None,
 ) -> dict[str, str]:
     """Run a VPN request with structured confirmations from the lab adapter."""
 
@@ -63,7 +73,17 @@ def run_vpn_self_service(
             return continue_individual_support()
 
         record_event(f"authorized_article_retrieved={article.article_id}")
-        offer_step(f"{article.step} (Source: {article.article_id} · {article.title})")
+        step = article.step
+        if guidance_adapter is not None:
+            step = handle_verified_vpn_guidance(
+                employee_id=employee_id,
+                request_reference=guidance_adapter.request_reference,
+                candidate_articles=(article,),
+                generate_guidance=guidance_adapter.generate_guidance,
+                audit_denial=guidance_adapter.audit_denial,
+                approved_step=article.step,
+            )
+        offer_step(f"{step} (Source: {article.article_id} · {article.title})")
         record_event(f"approved_step_offered_with_citation={article.article_id}")
         vpn_confirmed, dashboard_confirmed = collect_confirmation()
         dashboard_restored_via_workaround = (

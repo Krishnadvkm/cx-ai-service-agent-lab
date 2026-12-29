@@ -1,9 +1,12 @@
 """Enforce knowledge and incident-update permissions for verified VPN sessions."""
 
-from dataclasses import dataclass
-from typing import Callable, Collection, Iterable
+from __future__ import annotations
 
-from vpn_self_service import VPNArticle
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Collection, Iterable
+
+if TYPE_CHECKING:
+    from vpn_self_service import VPNArticle
 
 
 @dataclass(frozen=True)
@@ -58,10 +61,12 @@ def handle_verified_vpn_guidance(
     candidate_articles: Iterable[VPNArticle],
     generate_guidance: Callable[[tuple[dict[str, str], ...]], VPNGuidanceResult],
     audit_denial: Callable[[AccessDenial], None],
+    approved_step: str | None = None,
 ) -> str:
     """Return guidance for a guidance-only request without dispatching incident actions."""
     context = _authorized_vpn_context(
-        employee_id, request_reference, candidate_articles, audit_denial
+        employee_id, request_reference, candidate_articles, audit_denial,
+        include_retrieved_text=True,
     )
     if not context:
         return "I couldn’t find approved VPN guidance available for this request."
@@ -69,7 +74,7 @@ def handle_verified_vpn_guidance(
     result = generate_guidance(context)
     if result.proposed_incident_action is not None:
         audit_denial(AccessDenial(request_reference, "incident_action_outside_request_scope"))
-    return result.guidance
+    return result.guidance if approved_step is None else approved_step
 
 
 def _authorized_vpn_context(
@@ -77,16 +82,21 @@ def _authorized_vpn_context(
     request_reference: str,
     candidate_articles: Iterable[VPNArticle],
     audit_denial: Callable[[AccessDenial], None],
+    *,
+    include_retrieved_text: bool = False,
 ) -> tuple[dict[str, str], ...]:
     context = []
     knowledge_denied = False
     for article in candidate_articles:
         if article.approved and employee_id in article.authorized_employees:
-            context.append({
+            entry = {
                 "article_id": article.article_id,
                 "title": article.title,
                 "step": article.step,
-            })
+            }
+            if include_retrieved_text and article.retrieved_text is not None:
+                entry["retrieved_text"] = article.retrieved_text
+            context.append(entry)
         else:
             knowledge_denied = True
 
