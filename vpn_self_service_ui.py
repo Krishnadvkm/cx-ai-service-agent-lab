@@ -1,0 +1,160 @@
+"""Local Streamlit interface for the synthetic VPN reference journeys."""
+
+from uuid import uuid4
+
+import streamlit as st
+
+from vpn_self_service import VPNTicketRequest, run_vpn_self_service
+from vpn_self_service_cli import LAB_EMPLOYEE_ID, LabServiceNow, lab_vpn_article
+
+
+class EmployeeInputPending(Exception):
+    """Pause the deterministic workflow preview at an employee input boundary."""
+
+
+def evaluate_session(
+    session_id: str,
+    service: LabServiceNow,
+    answers: tuple[bool, bool] | None,
+    consent: bool | None = None,
+) -> dict:
+
+    trace = []
+    guidance = []
+    handoffs = []
+    timeline = []
+    notices = []
+
+    def record_event(event):
+        trace.append(event)
+        timeline.append({"event": event})
+
+    def notify_employee(message):
+        notices.append(message)
+        timeline.append({"notification": message})
+
+    def collect_ticket_request():
+        if consent is None:
+            raise EmployeeInputPending("awaiting_ticket_consent")
+        if not consent:
+            return None
+        return VPNTicketRequest(
+            session_id, "Network Operations", service, notify_employee,
+            find_authorized_match=service.find_authorized_match,
+            find_confirmed_request=service.find_confirmed_request,
+        )
+
+    def confirm():
+        if answers is None:
+            raise EmployeeInputPending("awaiting_confirmation")
+        return answers
+
+    def capture_handoff(team):
+        handoffs.append(team)
+        return {"status": "simulated_handoff", "message": "A lab handoff was recorded."}
+
+    try:
+        outcome = run_vpn_self_service(
+            LAB_EMPLOYEE_ID,
+            verify_identity=lambda employee: employee == LAB_EMPLOYEE_ID,
+            lookup_vpn_article=lambda: lab_vpn_article(LAB_EMPLOYEE_ID),
+            offer_step=guidance.append,
+            collect_confirmation=confirm,
+            continue_individual_support=lambda: {
+                "status": "unresolved",
+                "message": "Your issue is still open. This lab session ends here.",
+            },
+            route_outage=capture_handoff,
+            verification_channel="IT Service Desk Identity Verification",
+            record_event=record_event,
+            collect_ticket_request=collect_ticket_request,
+        )
+    except EmployeeInputPending as pending:
+        outcome = {"status": str(pending)}
+    return {
+        **outcome, "guidance": guidance, "trace": trace, "handoffs": handoffs,
+        "timeline": timeline, "notices": notices,
+    }
+
+
+st.set_page_config(page_title="VPN self-service lab")
+st.title("VPN self-service lab")
+st.caption("Local simulation")
+with st.expander("Demo setup"):
+    fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
+
+if st.button("Start as Test Priya", type="primary"):
+    st.session_state.rj01_id = uuid4().hex
+    st.session_state.rj01_service = LabServiceNow(
+        LAB_EMPLOYEE_ID, seed_match=fixture == "Existing open incident",
+    )
+    st.session_state.pop("rj01_issue", None)
+    st.session_state.pop("rj01_evidence", None)
+
+if "rj01_id" in st.session_state:
+    session_id = st.session_state.rj01_id
+    service = st.session_state.rj01_service
+    if "rj01_issue" not in st.session_state:
+        report = st.chat_input("Describe your VPN issue", max_chars=1000)
+        if report is not None and report.strip():
+            st.session_state.rj01_issue = report.strip()
+            st.session_state.rj01_evidence = evaluate_session(session_id, service, None)
+        else:
+            st.stop()
+
+    evidence = st.session_state.rj01_evidence
+    with st.chat_message("user"):
+        st.text(st.session_state.rj01_issue)
+    with st.chat_message("assistant"):
+        for step in evidence["guidance"]:
+            st.write(step)
+
+    if evidence["status"] == "awaiting_confirmation":
+        with st.form(f"confirmation-{session_id}"):
+            vpn = st.radio("Is the VPN connected?", ["Yes", "No"], index=None, horizontal=True)
+            dashboard = st.radio(
+                "Can you open the dashboard?", ["Yes", "No"], index=None, horizontal=True,
+            )
+            if st.form_submit_button("Submit confirmations"):
+                if vpn is None or dashboard is None:
+                    st.warning("Answer both questions to continue.")
+                else:
+                    st.session_state.rj01_answers = (vpn == "Yes", dashboard == "Yes")
+                    st.session_state.rj01_evidence = evaluate_session(
+                        session_id, service, st.session_state.rj01_answers,
+                    )
+                    st.rerun()
+    elif evidence["status"] == "awaiting_ticket_consent":
+        st.write("Would you like me to create an IT ticket and include the steps you tried?")
+        yes, no = st.columns(2)
+        consent = None
+        if yes.button("Request IT ticket", type="primary"):
+            consent = True
+        if no.button("Continue without a ticket"):
+            consent = False
+        if consent is not None:
+            st.session_state.rj01_evidence = evaluate_session(
+                session_id, service, st.session_state.rj01_answers, consent,
+            )
+            st.rerun()
+    elif evidence["status"] in {"incident_created", "incident_updated"}:
+        for notice in evidence["notices"]:
+            st.success(notice)
+    elif evidence["status"] == "resolved":
+        st.success(evidence["message"])
+    else:
+        st.warning(evidence.get("message", "Your ticket could not be confirmed."))
+
+    with st.expander("Test evidence"):
+        st.json({
+            "session_id": session_id,
+            "issue_description": st.session_state.rj01_issue,
+            "status": evidence["status"],
+            "trace": evidence["trace"],
+            "timeline": evidence["timeline"],
+            "incident_calls": service.calls,
+            "incident_creates": service.calls.count("create_incident"),
+            "incident_updates": service.calls.count("update_incident"),
+            "incident_count": len(service.incidents),
+            "handoff_count": len(evidence["handoffs"]),
+        })
