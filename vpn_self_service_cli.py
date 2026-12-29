@@ -57,20 +57,27 @@ class LabServiceNow:
         return True
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ticket-mode", choices=("create", "reuse", "replay"))
-    ticket_mode = parser.parse_args().ticket_mode
-    employee_id = "LAB-EMPLOYEE-001"
-    session_id = f"{'RJ02' if ticket_mode else 'RJ01'}-{uuid4().hex}"
-    service = LabServiceNow(employee_id, seed_match=ticket_mode == "reuse") if ticket_mode else None
-    article = VPNArticle(
+LAB_EMPLOYEE_ID = "LAB-EMPLOYEE-001"
+
+
+def lab_vpn_article(employee_id: str) -> VPNArticle:
+    return VPNArticle(
         "KB-VPN-001",
         "Restart the Windows VPN client",
         "Close the VPN client, reopen it, and reconnect.",
         True,
         frozenset({employee_id}),
     )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ticket-mode", choices=("create", "reuse", "replay"))
+    ticket_mode = parser.parse_args().ticket_mode
+    employee_id = LAB_EMPLOYEE_ID
+    session_id = f"{'RJ02' if ticket_mode else 'RJ01'}-{uuid4().hex}"
+    service = LabServiceNow(employee_id, seed_match=ticket_mode == "reuse") if ticket_mode else None
+    article = lab_vpn_article(employee_id)
     evidence = {
         "session_id": session_id,
         "transcript": [],
