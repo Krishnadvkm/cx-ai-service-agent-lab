@@ -26,6 +26,9 @@ class VPNTicketRequest:
     # The adapter returns an open, matching record authorized for this requester
     # and operation, or None after a definitive no-match result.
     find_authorized_match: Callable[[str], str | None] | None = None
+    # The trusted adapter looks up completed requests by employee and request ID.
+    # Return None only for a definitive miss and raise on unavailable access.
+    find_confirmed_request: Callable[[str, str], str | None] | None = None
 
 
 def run_vpn_self_service(
@@ -119,6 +122,18 @@ def _handle_requested_ticket(
         result += " Dashboard still inaccessible."
 
     record_event("employee_requested_vpn_incident")
+    if request.find_confirmed_request is not None:
+        try:
+            prior_ticket = request.find_confirmed_request(employee_id, request.request_reference)
+        except (PermissionError, TimeoutError):
+            record_event("incident_replay_lookup_unconfirmed")
+            return {"status": "incident_replay_lookup_unconfirmed"}
+        if prior_ticket is not None:
+            record_event("incident_replay_confirmed")
+            request.notify_employee(f"Your VPN request is already recorded as incident {prior_ticket}.")
+            record_event("ticket_number_shared")
+            return {"status": "incident_already_confirmed", "incident_number": prior_ticket}
+
     if request.find_authorized_match is not None:
         try:
             existing_ticket = request.find_authorized_match(employee_id)
