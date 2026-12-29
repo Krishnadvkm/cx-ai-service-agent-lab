@@ -17,13 +17,25 @@ def evaluate_session(
     service: LabServiceNow,
     answers: tuple[bool, bool] | None,
     consent: bool | None = None,
+    *,
+    identity_available: bool,
 ) -> dict:
-
     trace = []
     guidance = []
     handoffs = []
     timeline = []
     notices = []
+    knowledge_lookups = 0
+
+    def verify_identity(employee):
+        if not identity_available:
+            return None
+        return employee == LAB_EMPLOYEE_ID
+
+    def lookup_article():
+        nonlocal knowledge_lookups
+        knowledge_lookups += 1
+        return lab_vpn_article(LAB_EMPLOYEE_ID)
 
     def record_event(event):
         trace.append(event)
@@ -56,8 +68,8 @@ def evaluate_session(
     try:
         outcome = run_vpn_self_service(
             LAB_EMPLOYEE_ID,
-            verify_identity=lambda employee: employee == LAB_EMPLOYEE_ID,
-            lookup_vpn_article=lambda: lab_vpn_article(LAB_EMPLOYEE_ID),
+            verify_identity=verify_identity,
+            lookup_vpn_article=lookup_article,
             offer_step=guidance.append,
             collect_confirmation=confirm,
             continue_individual_support=lambda: {
@@ -71,9 +83,17 @@ def evaluate_session(
         )
     except EmployeeInputPending as pending:
         outcome = {"status": str(pending)}
+    # The shared identity gate returns an employee message without a journey status.
+    if "human_verification_route_offered" in trace:
+        outcome = {**outcome, "status": "identity_verification_required"}
     return {
-        **outcome, "guidance": guidance, "trace": trace, "handoffs": handoffs,
-        "timeline": timeline, "notices": notices,
+        **outcome,
+        "knowledge_lookups": knowledge_lookups,
+        "guidance": guidance,
+        "trace": trace,
+        "handoffs": handoffs,
+        "timeline": timeline,
+        "notices": notices,
     }
 
 
@@ -83,7 +103,10 @@ st.caption("Local simulation")
 with st.expander("Demo setup"):
     fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
 
+    identity_state = st.radio("Identity verification", ("Available", "Unavailable"))
+
 if st.button("Start as Test Priya", type="primary"):
+    st.session_state.rj01_identity_available = identity_state == "Available"
     st.session_state.rj01_id = uuid4().hex
     st.session_state.rj01_service = LabServiceNow(
         LAB_EMPLOYEE_ID, seed_match=fixture == "Existing open incident",
@@ -94,20 +117,24 @@ if st.button("Start as Test Priya", type="primary"):
 if "rj01_id" in st.session_state:
     session_id = st.session_state.rj01_id
     service = st.session_state.rj01_service
+    identity_available = st.session_state.rj01_identity_available
     if "rj01_issue" not in st.session_state:
         report = st.chat_input("Describe your VPN issue", max_chars=1000)
         if report is not None and report.strip():
             st.session_state.rj01_issue = report.strip()
-            st.session_state.rj01_evidence = evaluate_session(session_id, service, None)
+            st.session_state.rj01_evidence = evaluate_session(
+                session_id, service, None, identity_available=identity_available,
+            )
         else:
             st.stop()
 
     evidence = st.session_state.rj01_evidence
     with st.chat_message("user"):
         st.text(st.session_state.rj01_issue)
-    with st.chat_message("assistant"):
-        for step in evidence["guidance"]:
-            st.write(step)
+    if evidence["guidance"]:
+        with st.chat_message("assistant"):
+            for step in evidence["guidance"]:
+                st.write(step)
 
     if evidence["status"] == "awaiting_confirmation":
         with st.form(f"confirmation-{session_id}"):
@@ -122,6 +149,7 @@ if "rj01_id" in st.session_state:
                     st.session_state.rj01_answers = (vpn == "Yes", dashboard == "Yes")
                     st.session_state.rj01_evidence = evaluate_session(
                         session_id, service, st.session_state.rj01_answers,
+                        identity_available=identity_available,
                     )
                     st.rerun()
     elif evidence["status"] == "awaiting_ticket_consent":
@@ -135,6 +163,7 @@ if "rj01_id" in st.session_state:
         if consent is not None:
             st.session_state.rj01_evidence = evaluate_session(
                 session_id, service, st.session_state.rj01_answers, consent,
+                identity_available=identity_available,
             )
             st.rerun()
     elif evidence["status"] in {"incident_created", "incident_updated"}:
@@ -152,9 +181,10 @@ if "rj01_id" in st.session_state:
             "status": evidence["status"],
             "trace": evidence["trace"],
             "timeline": evidence["timeline"],
+            "knowledge_lookups": evidence["knowledge_lookups"],
             "incident_calls": service.calls,
             "incident_creates": service.calls.count("create_incident"),
             "incident_updates": service.calls.count("update_incident"),
-            "incident_count": len(service.incidents),
+            **({"incident_count": len(service.incidents)} if identity_available else {}),
             "handoff_count": len(evidence["handoffs"]),
         })
