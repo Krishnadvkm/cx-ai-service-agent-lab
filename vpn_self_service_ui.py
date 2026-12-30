@@ -8,6 +8,20 @@ from vpn_self_service import VPNTicketRequest, run_vpn_self_service
 from vpn_self_service_cli import LAB_EMPLOYEE_ID, LabServiceNow, lab_vpn_article
 
 
+class UnsavedTicketServiceNow(LabServiceNow):
+    """Simulate a create timeout and an empty recovery lookup."""
+
+    def create_incident(self, request_reference, fields):
+        self.calls.append("create_incident")
+        self.attempted_request_reference = request_reference
+        raise TimeoutError("Simulated timeout before saving an incident.")
+
+    def lookup_by_request_id(self, request_reference):
+        self.calls.append("lookup_by_request_id")
+        self.recovery_request_reference = request_reference
+        return None
+
+
 class EmployeeInputPending(Exception):
     """Pause the deterministic workflow preview at an employee input boundary."""
 
@@ -104,13 +118,21 @@ with st.expander("Demo setup"):
     fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
 
     identity_state = st.radio("Identity verification", ("Available", "Unavailable"))
+    ticket_creation = st.radio(
+        "Ticket creation", ("Normal", "Timeout with no record found"),
+        disabled=fixture == "Existing open incident",
+    )
 
 if st.button("Start as Test Priya", type="primary"):
     st.session_state.rj01_identity_available = identity_state == "Available"
     st.session_state.rj01_id = uuid4().hex
-    st.session_state.rj01_service = LabServiceNow(
-        LAB_EMPLOYEE_ID, seed_match=fixture == "Existing open incident",
+    seed_match = fixture == "Existing open incident"
+    simulator = (
+        UnsavedTicketServiceNow
+        if not seed_match and ticket_creation == "Timeout with no record found"
+        else LabServiceNow
     )
+    st.session_state.rj01_service = simulator(LAB_EMPLOYEE_ID, seed_match=seed_match)
     st.session_state.pop("rj01_issue", None)
     st.session_state.pop("rj01_evidence", None)
 
@@ -169,6 +191,11 @@ if "rj01_id" in st.session_state:
     elif evidence["status"] in {"incident_created", "incident_updated"}:
         for notice in evidence["notices"]:
             st.success(notice)
+    elif evidence["status"] == "incident_creation_unconfirmed":
+        st.warning(
+            "I couldn’t confirm that your IT ticket was created. Your VPN issue is still open. "
+            "If you need help now, contact the IT Service Desk."
+        )
     elif evidence["status"] == "resolved":
         st.success(evidence["message"])
     else:
