@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import streamlit as st
 
+from incident_workflow import get_incident_status
 from vpn_self_service import VPNTicketRequest, run_vpn_self_service
 from vpn_self_service_cli import LAB_EMPLOYEE_ID, LabServiceNow, lab_vpn_article
 
@@ -111,9 +112,65 @@ def evaluate_session(
     }
 
 
+def render_incident_status_demo() -> None:
+    incident_number = "INC0015015"
+    incidents = {
+        incident_number: {
+            "incident_number": incident_number,
+            "status": "In Progress",
+            "employee_update": "IT is investigating the VPN connection issue.",
+            "technician_notes": "Lab-only note: Handshake logs are under review.",
+        },
+    }
+    employee = st.radio("Verified test employee", ("Daniel", "Priya"))
+    with st.form("incident-status", clear_on_submit=True):
+        reference = st.text_input("Incident reference", max_chars=32)
+        submitted = st.form_submit_button("Check incident status")
+
+    if not submitted or not reference.strip():
+        return
+
+    lookups = 0
+
+    def lookup_incident(number):
+        nonlocal lookups
+        lookups += 1
+        return incidents.get(number)
+
+    permissions = (
+        {incident_number: {"incident_number", "status", "employee_update"}}
+        if employee == "Priya" else {}
+    )
+    result = get_incident_status(
+        reference.strip().upper(),
+        verified=True,
+        incident_fields=permissions,
+        lookup_incident=lookup_incident,
+    )
+    if "message" in result:
+        st.info(result["message"])
+    else:
+        st.subheader("Incident status")
+        for field, label in (
+            ("incident_number", "Incident reference"),
+            ("status", "Status"),
+            ("employee_update", "Latest update"),
+        ):
+            if field in result:
+                st.text(f"{label}: {result[field]}")
+
+    with st.expander("Test evidence"):
+        st.json({"incident_lookups": lookups})
+
+
 st.set_page_config(page_title="VPN self-service lab")
 st.title("VPN self-service lab")
 st.caption("Local simulation")
+journey = st.radio("Demo journey", ("VPN troubleshooting", "Check incident status"))
+if journey == "Check incident status":
+    render_incident_status_demo()
+    st.stop()
+
 with st.expander("Demo setup"):
     fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
 
