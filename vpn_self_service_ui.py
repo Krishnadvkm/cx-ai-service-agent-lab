@@ -5,6 +5,7 @@ from uuid import uuid4
 import streamlit as st
 
 from incident_workflow import get_incident_status
+from jira_vpn_lab import JiraVpnLab
 from vpn_self_service import VPNTicketRequest, run_vpn_self_service
 from vpn_self_service_cli import LAB_EMPLOYEE_ID, LabServiceNow, lab_vpn_article
 
@@ -29,7 +30,7 @@ class EmployeeInputPending(Exception):
 
 def evaluate_session(
     session_id: str,
-    service: LabServiceNow,
+    service: LabServiceNow | JiraVpnLab,
     answers: tuple[bool, bool] | None,
     consent: bool | None = None,
     *,
@@ -65,6 +66,11 @@ def evaluate_session(
             raise EmployeeInputPending("awaiting_ticket_consent")
         if not consent:
             return None
+        if isinstance(service, JiraVpnLab):
+            return VPNTicketRequest(
+                session_id, "Jira VPN support", service, notify_employee,
+                format_confirmation=lambda key: f"Your Jira support request {key} is confirmed.",
+            )
         return VPNTicketRequest(
             session_id, "Network Operations", service, notify_employee,
             find_authorized_match=service.find_authorized_match,
@@ -172,24 +178,37 @@ if journey == "Check incident status":
     st.stop()
 
 with st.expander("Demo setup"):
-    fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
+    backend = st.radio("Ticket backend", ("Simulator", "Jira sandbox"))
+    if backend == "Jira sandbox":
+        st.caption("Creates a synthetic request under the configured Jira lab account.")
+        fixture = "No existing incident"
+    else:
+        fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
 
     identity_state = st.radio("Identity verification", ("Available", "Unavailable"))
     ticket_creation = st.radio(
         "Ticket creation", ("Normal", "Timeout with no record found"),
-        disabled=fixture == "Existing open incident",
+        disabled=backend == "Jira sandbox" or fixture == "Existing open incident",
     )
 
 if st.button("Start as Test Priya", type="primary"):
+    if backend == "Jira sandbox":
+        try:
+            service = JiraVpnLab.from_environment()
+        except ValueError:
+            st.error("Set the Jira lab Cloud ID, email, and scoped token before starting.")
+            st.stop()
+    else:
+        seed_match = fixture == "Existing open incident"
+        simulator = (
+            UnsavedTicketServiceNow
+            if not seed_match and ticket_creation == "Timeout with no record found"
+            else LabServiceNow
+        )
+        service = simulator(LAB_EMPLOYEE_ID, seed_match=seed_match)
     st.session_state.rj01_identity_available = identity_state == "Available"
     st.session_state.rj01_id = uuid4().hex
-    seed_match = fixture == "Existing open incident"
-    simulator = (
-        UnsavedTicketServiceNow
-        if not seed_match and ticket_creation == "Timeout with no record found"
-        else LabServiceNow
-    )
-    st.session_state.rj01_service = simulator(LAB_EMPLOYEE_ID, seed_match=seed_match)
+    st.session_state.rj01_service = service
     st.session_state.pop("rj01_issue", None)
     st.session_state.pop("rj01_evidence", None)
 
@@ -269,6 +288,6 @@ if "rj01_id" in st.session_state:
             "incident_calls": service.calls,
             "incident_creates": service.calls.count("create_incident"),
             "incident_updates": service.calls.count("update_incident"),
-            **({"incident_count": len(service.incidents)} if identity_available else {}),
+            **({"incident_count": len(service.incidents)} if identity_available and isinstance(service, LabServiceNow) else {}),
             "handoff_count": len(evidence["handoffs"]),
         })
