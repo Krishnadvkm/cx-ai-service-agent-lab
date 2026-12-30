@@ -38,6 +38,7 @@ class VPNTicketRequest:
     # The trusted adapter looks up completed requests by employee and request ID.
     # Return None only for a definitive miss and raise on unavailable access.
     find_confirmed_request: Callable[[str, str], str | None] | None = None
+    format_confirmation: Callable[[str], str] | None = None
 
 
 def run_vpn_self_service(
@@ -177,10 +178,10 @@ def _handle_requested_ticket(
             "result": result,
             "resolver_group": request.resolver_group,
         },
-        format_confirmation=lambda number: (
+        format_confirmation=request.format_confirmation or (lambda number: (
             f"I created incident {number} for your VPN issue and routed it to "
             f"{request.resolver_group}. I included the troubleshooting you’ve already tried."
-        ),
+        )),
     )
     if ticket is None:
         return {"status": "incident_creation_unconfirmed"}
