@@ -6,6 +6,7 @@ import streamlit as st
 
 from incident_workflow import get_incident_status
 from jira_vpn_lab import JiraVpnLab
+from vpn_intake import FALLBACK, QUESTIONS, interpret_report
 from vpn_self_service import VPNTicketRequest, run_vpn_self_service
 from vpn_self_service_cli import LAB_EMPLOYEE_ID, LabServiceNow, lab_vpn_article
 
@@ -178,6 +179,9 @@ if journey == "Check incident status":
     st.stop()
 
 with st.expander("Demo setup"):
+    intake_mode = st.radio("Intake mode", ("Guided demo", "LLM lab"))
+    if intake_mode == "LLM lab":
+        st.caption("Use synthetic reports only. This mode sends the issue text to OpenAI.")
     backend = st.radio("Ticket backend", ("Simulator", "Jira sandbox"))
     if backend == "Jira sandbox":
         st.caption("Creates a synthetic request under the configured Jira lab account.")
@@ -209,6 +213,10 @@ if st.button("Start as Test Priya", type="primary"):
     st.session_state.rj01_identity_available = identity_state == "Available"
     st.session_state.rj01_id = uuid4().hex
     st.session_state.rj01_service = service
+    st.session_state.rj01_llm = intake_mode == "LLM lab"
+    st.session_state.pop("rj01_intake", None)
+    st.session_state.pop("rj01_clarification", None)
+    st.session_state.pop("rj01_answers", None)
     st.session_state.pop("rj01_issue", None)
     st.session_state.pop("rj01_evidence", None)
 
@@ -220,15 +228,43 @@ if "rj01_id" in st.session_state:
         report = st.chat_input("Describe your VPN issue", max_chars=1000)
         if report is not None and report.strip():
             st.session_state.rj01_issue = report.strip()
-            st.session_state.rj01_evidence = evaluate_session(
-                session_id, service, None, identity_available=identity_available,
-            )
+            if identity_available and st.session_state.rj01_llm:
+                st.session_state.rj01_intake = interpret_report(report.strip())
+            else:
+                st.session_state.rj01_intake = "ready"
         else:
             st.stop()
 
-    evidence = st.session_state.rj01_evidence
     with st.chat_message("user"):
         st.text(st.session_state.rj01_issue)
+    intake = st.session_state.rj01_intake
+    if intake in QUESTIONS:
+        st.write(QUESTIONS[intake])
+        with st.form(f"intake-{session_id}"):
+            answer = st.radio("Your answer", ("Yes", "No", "Not sure"), index=None)
+            if st.form_submit_button("Submit clarification"):
+                if answer is None:
+                    st.warning("Choose an answer to continue.")
+                else:
+                    st.session_state.rj01_clarification = answer
+                    st.session_state.rj01_intake = "ready" if answer == "Yes" else "fallback"
+                    st.rerun()
+        st.stop()
+    if "rj01_clarification" in st.session_state:
+        st.text(f"Clarification: {st.session_state.rj01_clarification}")
+    if intake == "fallback":
+        st.info(FALLBACK)
+        with st.expander("Test evidence"):
+            st.json({
+                "status": "intake_stopped", "knowledge_lookups": 0,
+                "incident_calls": service.calls, "handoff_count": 0,
+            })
+        st.stop()
+    if "rj01_evidence" not in st.session_state:
+        st.session_state.rj01_evidence = evaluate_session(
+            session_id, service, None, identity_available=identity_available,
+        )
+    evidence = st.session_state.rj01_evidence
     if evidence["guidance"]:
         with st.chat_message("assistant"):
             for step in evidence["guidance"]:
