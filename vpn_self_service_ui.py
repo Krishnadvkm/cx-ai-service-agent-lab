@@ -374,6 +374,12 @@ if "rj01_id" in st.session_state:
     elif evidence["status"] in {"incident_created", "incident_updated"}:
         for notice in evidence["notices"]:
             st.success(notice)
+        if auth0_mode and isinstance(service, JiraVpnLab) and service.confirmed_key:
+            portal_url = (
+                "https://cxagentlab.atlassian.net/servicedesk/customer/portal/1/"
+                f"{service.confirmed_key}"
+            )
+            st.link_button("Open request in Jira", portal_url)
     elif evidence["status"] == "incident_creation_unconfirmed":
         st.warning(
             "I couldn’t confirm that your IT ticket was created. Your VPN issue is still open. "
