@@ -207,6 +207,7 @@ def get_auth0_lab_employee() -> str | None:
 
 
 auth0_mode = os.environ.get("CX_AI_AUTH0_TICKET_STATUS") == "1"
+requester_id = None
 if auth0_mode:
     st.set_page_config(page_title="CX AI Agent")
     st.title("CX AI Agent")
@@ -227,6 +228,13 @@ if auth0_mode:
 
     st.caption("VPN support lab. Use synthetic reports only.")
     st.caption("Issue text goes to OpenAI. Consented tickets use the Jira lab account.")
+    # Only the verified Priya support route reaches this block.
+    requester_id = st.secrets["lab"].get("priya_jira_account_id")
+    if (not isinstance(requester_id, str) or not requester_id.strip()
+            or requester_id == "PASTE_PRIYAS_FULL_JIRA_ACCOUNT_ID_HERE"):
+        st.error("Your Jira requester account is not configured for this lab.")
+        st.stop()
+    requester_id = requester_id.strip()
     backend = "Jira sandbox"
     intake_mode = "LLM lab"
     identity_state = "Available"
@@ -261,7 +269,7 @@ else:
 if st.button(start_label, type="primary"):
     if backend == "Jira sandbox":
         try:
-            service = JiraVpnLab.from_environment()
+            service = JiraVpnLab.from_environment(requester_id=requester_id)
         except ValueError:
             st.error("Set the Jira lab Cloud ID, email, and scoped token before starting.")
             st.stop()
