@@ -2,6 +2,8 @@
 
 from uuid import uuid4
 
+import os
+
 import streamlit as st
 
 from incident_workflow import get_incident_status
@@ -119,7 +121,7 @@ def evaluate_session(
     }
 
 
-def render_incident_status_demo() -> None:
+def render_incident_status_demo(employee: str | None = None) -> None:
     incident_number = "INC0015015"
     incidents = {
         incident_number: {
@@ -129,7 +131,8 @@ def render_incident_status_demo() -> None:
             "technician_notes": "Lab-only note: Handshake logs are under review.",
         },
     }
-    employee = st.radio("Verified test employee", ("Daniel", "Priya"))
+    if employee is None:
+        employee = st.radio("Verified test employee", ("Daniel", "Priya"))
     with st.form("incident-status", clear_on_submit=True):
         reference = st.text_input("Incident reference", max_chars=32)
         submitted = st.form_submit_button("Check incident status")
@@ -168,6 +171,47 @@ def render_incident_status_demo() -> None:
 
     with st.expander("Test evidence"):
         st.json({"incident_lookups": lookups})
+
+
+def render_auth0_ticket_status() -> None:
+    st.title("CX AI Agent")
+    st.caption("Simulated ticket status")
+
+    if not st.user.is_logged_in:
+        st.session_state.clear()
+        if st.button("Sign in with Auth0"):
+            st.login()
+        return
+
+    claims = st.user.to_dict()
+    principal = (claims.get("iss"), claims.get("sub"))
+    if st.session_state.get("auth0_principal") != principal:
+        st.session_state.clear()
+        st.session_state.auth0_principal = principal
+
+    if st.button("Sign out"):
+        st.session_state.clear()
+        st.logout()
+        st.stop()
+
+    lab = st.secrets["lab"]
+    employees = {
+        (lab["issuer"], lab["priya_subject"]): "Priya",
+        (lab["issuer"], lab["daniel_subject"]): "Daniel",
+    }
+    employee = employees.get(principal)
+    if not all(principal) or employee is None:
+        st.error("This account is not mapped to a lab employee.")
+        return
+
+    st.success(f"Signed in as {employee}")
+    render_incident_status_demo(employee=employee)
+
+
+if os.environ.get("CX_AI_AUTH0_TICKET_STATUS") == "1":
+    st.set_page_config(page_title="CX AI Agent")
+    render_auth0_ticket_status()
+    st.stop()
 
 
 st.set_page_config(page_title="VPN self-service lab")
