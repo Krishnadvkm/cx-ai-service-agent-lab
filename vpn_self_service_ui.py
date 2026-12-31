@@ -173,9 +173,8 @@ def render_incident_status_demo(employee: str | None = None) -> None:
         st.json({"incident_lookups": lookups})
 
 
-def render_auth0_ticket_status() -> None:
-    st.title("CX AI Agent")
-    st.caption("Simulated ticket status")
+def get_auth0_lab_employee() -> str | None:
+    """Resolve the signed-in Auth0 principal to a synthetic lab employee."""
 
     if not st.user.is_logged_in:
         st.session_state.clear()
@@ -204,42 +203,62 @@ def render_auth0_ticket_status() -> None:
         st.error("This account is not mapped to a lab employee.")
         return
 
-    st.success(f"Signed in as {employee}")
-    render_incident_status_demo(employee=employee)
+    return employee
 
 
-if os.environ.get("CX_AI_AUTH0_TICKET_STATUS") == "1":
+auth0_mode = os.environ.get("CX_AI_AUTH0_TICKET_STATUS") == "1"
+if auth0_mode:
     st.set_page_config(page_title="CX AI Agent")
-    render_auth0_ticket_status()
-    st.stop()
+    st.title("CX AI Agent")
+    employee = get_auth0_lab_employee()
+    if employee is None:
+        st.stop()
 
-
-st.set_page_config(page_title="VPN self-service lab")
-st.title("VPN self-service lab")
-st.caption("Local simulation")
-journey = st.radio("Demo journey", ("VPN troubleshooting", "Check incident status"))
-if journey == "Check incident status":
-    render_incident_status_demo()
-    st.stop()
-
-with st.expander("Demo setup"):
-    intake_mode = st.radio("Intake mode", ("Guided demo", "LLM lab"))
-    if intake_mode == "LLM lab":
-        st.caption("Use synthetic reports only. This mode sends the issue text to OpenAI.")
-    backend = st.radio("Ticket backend", ("Simulator", "Jira sandbox"))
-    if backend == "Jira sandbox":
-        st.caption("Creates a synthetic request under the configured Jira lab account.")
-        fixture = "No existing incident"
+    st.success(f"Signed in as {employee}")
+    if employee == "Priya":
+        journey = st.radio("Support option", ("Check incident status", "IT support"))
     else:
-        fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
+        journey = "Check incident status"
 
-    identity_state = st.radio("Identity verification", ("Available", "Unavailable"))
-    ticket_creation = st.radio(
-        "Ticket creation", ("Normal", "Timeout with no record found"),
-        disabled=backend == "Jira sandbox" or fixture == "Existing open incident",
-    )
+    if journey == "Check incident status":
+        st.caption("Simulated ticket status")
+        render_incident_status_demo(employee=employee)
+        st.stop()
 
-if st.button("Start as Test Priya", type="primary"):
+    st.caption("VPN support lab. Use synthetic reports only.")
+    st.caption("Issue text goes to OpenAI. Consented tickets use the Jira lab account.")
+    backend = "Jira sandbox"
+    intake_mode = "LLM lab"
+    identity_state = "Available"
+    start_label = "Start IT support"
+else:
+    st.set_page_config(page_title="VPN self-service lab")
+    st.title("VPN self-service lab")
+    st.caption("Local simulation")
+    journey = st.radio("Demo journey", ("VPN troubleshooting", "Check incident status"))
+    if journey == "Check incident status":
+        render_incident_status_demo()
+        st.stop()
+
+    with st.expander("Demo setup"):
+        intake_mode = st.radio("Intake mode", ("Guided demo", "LLM lab"))
+        if intake_mode == "LLM lab":
+            st.caption("Use synthetic reports only. This mode sends the issue text to OpenAI.")
+        backend = st.radio("Ticket backend", ("Simulator", "Jira sandbox"))
+        if backend == "Jira sandbox":
+            st.caption("Creates a synthetic request under the configured Jira lab account.")
+            fixture = "No existing incident"
+        else:
+            fixture = st.radio("Starting incident state", ("No existing incident", "Existing open incident"))
+
+        identity_state = st.radio("Identity verification", ("Available", "Unavailable"))
+        ticket_creation = st.radio(
+            "Ticket creation", ("Normal", "Timeout with no record found"),
+            disabled=backend == "Jira sandbox" or fixture == "Existing open incident",
+        )
+    start_label = "Start as Test Priya"
+
+if st.button(start_label, type="primary"):
     if backend == "Jira sandbox":
         try:
             service = JiraVpnLab.from_environment()
