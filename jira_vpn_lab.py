@@ -19,6 +19,7 @@ class JiraVpnLab:
             "Content-Type": "application/json",
         }
         self.calls: list[str] = []
+        self.confirmed_key: str | None = None
 
     @classmethod
     def from_environment(cls, *, requester_id: str | None = None):
@@ -76,6 +77,7 @@ class JiraVpnLab:
             if self._requester_id is not None:
                 self.calls.append("reporter_verified")
             self.calls.append("read_back_confirmed")
+            self.confirmed_key = key
             return key
         return None
 
